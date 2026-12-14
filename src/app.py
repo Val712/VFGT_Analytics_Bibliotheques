@@ -3,6 +3,11 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+try:
+    from recommandation import afficher_recommandations
+except ImportError:
+    from src.recommandation import afficher_recommandations
+
 # 1. Configuration de la page
 st.set_page_config(
     page_title="Médiathèques de la Creuse — Recommandation",
@@ -328,22 +333,16 @@ if menu == "ACCUEIL":
                         st.rerun()
                     render_book_details_content(livre_clique)
 
-    if "livre_selectionne" in st.session_state:
-        st.success(
-            f"Livre sélectionné pour la recommandation KNN : **{st.session_state['livre_selectionne']}** "
-            f"(`{st.session_state.get('work_id_selectionne', '')}`)"
-        )
+    # Si l'utilisateur tape une nouvelle recherche, elle remplace un éventuel livre cliqué avant
+    if recherche != st.session_state.get("derniere_recherche_barre", ""):
+        st.session_state["derniere_recherche_barre"] = recherche
+        st.session_state.pop("livre_selectionne", None)
+        st.session_state.pop("work_id_selectionne", None)
 
-    if recherche.strip():
-        mask = (
-            df["titre"].str.contains(recherche.strip(), case=False, na=False)
-            | df["auteur"].str.contains(recherche.strip(), case=False, na=False)
-        )
-        afficher_rangee_livres(
-            f"Résultats pour « {recherche.strip()} »",
-            df[mask],
-            cle_section="recherche",
-        )
+    work_id_cible = st.session_state.get("work_id_selectionne")
+
+    if recherche.strip() or work_id_cible:
+        afficher_recommandations(df, query=recherche, work_id_cible=work_id_cible)
 
     df_sf = df[df["sujet"].str.contains("science fiction|post apocalyptic|dystopia", case=False, na=False)]
     afficher_rangee_livres("🚀 Science-Fiction", df_sf, cle_section="sf")
