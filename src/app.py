@@ -1,467 +1,369 @@
-import difflib
+from math import ceil
+from pathlib import Path
 import pandas as pd
 import streamlit as st
-from scipy.sparse import hstack
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.neighbors import NearestNeighbors
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-# ==========================================
-# 1. CONFIGURATION DE LA PAGE & STYLE CSS
-# ==========================================
+# 1. Configuration de la page
 st.set_page_config(
-    page_title="Médiathèque de la Creuse",
+    page_title="Médiathèques de la Creuse — Recommandation",
     page_icon="📚",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# 2. Charte visuelle (VFGT Analytics / Médiathèques)
 st.markdown(
     """
     <style>
-    /* Masquer la barre supérieure par défaut de Streamlit */
-    header[data-testid="stHeader"] {
-        display: none !important;
-    }
-
-    /* Bannière fixe pleine largeur : grand texte centré verticalement, aligné à gauche */
     .top-banner {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 90px;
-        z-index: 999999;
-        background: linear-gradient(90deg, #1e3a5f 0%, #2b5876 100%);
-        padding: 0 2.5rem;
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+        background-color: #0B2239;
+        color: white;
+        padding: 1.2rem 1.8rem;
+        border-radius: 10px;
+        margin-bottom: 1.5rem;
+        border-left: 6px solid #0077C8;
     }
-    .top-banner-title {
-        margin: 0 !important;
-        padding: 0 !important;
-        font-size: 2rem !important;
-        font-weight: 700 !important;
-        color: #ffffff !important;
-        line-height: 1 !important;
-        letter-spacing: 0.3px;
+    .top-banner h1 {
+        margin: 0;
+        font-size: 1.6rem;
+        color: white;
     }
-
-    /* Positionner le menu latéral juste sous la bannière fixe */
-    section[data-testid="stSidebar"] {
-        top: 90px !important;
-        height: calc(100vh - 90px) !important;
-        border-right: 1px solid rgba(148, 163, 184, 0.2);
+    .top-banner p {
+        margin: 0.3rem 0 0 0;
+        color: #CBD5E1;
+        font-size: 0.95rem;
     }
-    section[data-testid="stSidebar"] > div:first-child {
-        padding-top: 1.5rem !important;
+    .book-author {
+        font-size: 0.82rem;
+        color: #64748B;
+        margin-top: 0.15rem;
+        margin-bottom: 0.5rem;
     }
-
-    /* Décaler le contenu principal sous la bannière fixe */
-    .stMainBlockContainer, .block-container {
-        padding-top: 115px !important;
-    }
-
-    /* Barre de recherche arrondie dans le menu latéral */
-    section[data-testid="stSidebar"] div[data-baseweb="input"] {
-        border-radius: 999px !important;
-        border: 2px solid #3b82f6 !important;
-        background-color: rgba(255, 255, 255, 0.07) !important;
-        padding: 2px 14px !important;
-        box-shadow: none !important;
-    }
-    section[data-testid="stSidebar"] div[data-baseweb="base-input"] {
-        background-color: transparent !important;
-        border: none !important;
-    }
-    section[data-testid="stSidebar"] input[type="text"] {
-        border: none !important;
-        background-color: transparent !important;
-        box-shadow: none !important;
-        padding: 0.45rem 0.25rem !important;
-    }
-    /* Masquer l'infobulle "Press Enter to apply" sous le champ texte */
-    section[data-testid="stSidebar"] div[data-testid="InputInstructions"] {
-        display: none !important;
-    }
-
-    /* Visuel de remplacement si cover_id est manquant */
-    .cover-placeholder {
-        background-color: #1e293b;
-        border: 1px dashed #64748b;
-        border-radius: 8px;
-        height: 210px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        padding: 0.75rem;
-        color: #cbd5e1;
+    .page-indicator {
         font-size: 0.85rem;
+        color: #475569;
         font-weight: 600;
+        text-align: center;
+        padding-top: 0.35rem;
+    }
+    .tag-badge {
+        display: inline-block;
+        background-color: #E0F2FE;
+        color: #0369A1;
+        padding: 0.2rem 0.6rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        margin: 0.15rem 0.25rem 0.15rem 0;
+    }
+    /* Rend le bouton-titre discret et lisible comme un titre de carte */
+    div[data-testid="stButton"] button[kind="tertiary"] {
+        text-align: left;
+        justify-content: flex-start;
+        padding: 0.25rem 0 0 0;
+        font-weight: 700;
+        color: #0B2239;
+        height: auto;
+        min-height: 2.4em;
+        white-space: normal;
+        line-height: 1.25;
+    }
+    div[data-testid="stButton"] button[kind="tertiary"]:hover {
+        color: #0077C8;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-
-# ==========================================
-# 2. CHARGEMENT DES DONNÉES & MODÈLE (EN CACHE)
-# ==========================================
-@st.cache_resource
-def charger_donnees_et_modele():
-    df = pd.read_csv("data/df_merged_nettoye.csv")
-
-    df_reco = df.copy()
-    df_reco["sujet_clean"] = df_reco["sujet"].fillna("")
-    df_reco["auteur_clean"] = df_reco["auteur"].fillna("inconnu")
-    df_reco["nb_pages_clean"] = df_reco["nb_pages_median"].fillna(
-        df_reco["nb_pages_median"].median()
-    )
-
-    # Vectorisation & mise à l'échelle (modèle final V3)
-    tfidf = TfidfVectorizer(min_df=5, max_df=0.3)
-    X_sujet = tfidf.fit_transform(df_reco["sujet_clean"])
-
-    encoder = OneHotEncoder(drop=["inconnu"], handle_unknown="ignore")
-    X_auteur = encoder.fit_transform(df_reco[["auteur_clean"]])
-
-    scaler = StandardScaler()
-    X_pages = scaler.fit_transform(df_reco[["nb_pages_clean"]])
-
-    # Assemblage avec les poids validés : Sujet (1.0), Auteur (0.2), Pages (0.1)
-    X_final = hstack([1.0 * X_sujet, 0.2 * X_auteur, 0.1 * X_pages]).tocsr()
-
-    modele = NearestNeighbors(n_neighbors=6, metric="cosine")
-    modele.fit(X_final)
-
-    return df_reco, X_final, modele
+# 3. Chargement des données
+BASE_DIR = Path(__file__).resolve().parent
+REPO_DIR = BASE_DIR.parent if BASE_DIR.name == "src" else BASE_DIR
+CANDIDATE_PATHS = [
+    REPO_DIR / "data" / "df_merged_nettoye.csv",
+    REPO_DIR / "Data" / "cleaned" / "df_merged_nettoye.csv",
+]
+CSV_PATH = next((p for p in CANDIDATE_PATHS if p.exists()), CANDIDATE_PATHS[0])
 
 
-df_reco, X_final, modele_final = charger_donnees_et_modele()
+@st.cache_data
+def load_catalog(csv_path: Path) -> pd.DataFrame:
+    df = pd.read_csv(csv_path)
+    df["titre"] = df["titre"].fillna("Titre sans nom").astype(str)
+    df["auteur"] = df["auteur"].fillna("Auteur inconnu").astype(str)
+    df["sujet"] = df["sujet"].fillna("").astype(str)
+    return df
 
 
-# ==========================================
-# 3. FONCTIONS UTILITAIRES
-# ==========================================
-def trouver_colonne(df, candidats):
-    """Retrouve le nom exact d'une colonne parmi plusieurs variantes possibles."""
-    for col in candidats:
-        if col in df.columns:
-            return col
-    return None
-
-
-def afficher_couverture(cover_id, titre, taille="M", largeur=None):
-    """Affiche la couverture Open Library ou un visuel propre si absente."""
-    if pd.notna(cover_id):
+def get_cover_url(cover_id, size: str = "M") -> str:
+    if pd.notna(cover_id) and str(cover_id).strip() != "":
         try:
-            cid = int(float(cover_id))
-            if cid > 0:
-                url = f"https://covers.openlibrary.org/b/id/{cid}-{taille}.jpg"
-                if largeur:
-                    st.image(url, width=largeur)
-                else:
-                    st.image(url, use_container_width=True)
-                return
-        except (ValueError, TypeError):
+            return f"https://covers.openlibrary.org/b/id/{int(float(cover_id))}-{size}.jpg"
+        except ValueError:
             pass
+    return "https://via.placeholder.com/240x360.png?text=Couverture+indisponible"
 
-    st.markdown(
-        f'<div class="cover-placeholder">📘<br>{titre[:45]}</div>',
-        unsafe_allow_html=True,
+
+def format_note_lecteurs(livre: pd.Series) -> str:
+    """Retourne uniquement la note moyenne et le nombre de votants (sans date)."""
+    nb_votes = 0
+    if pd.notna(livre.get("nb_notes")):
+        try:
+            nb_votes = int(float(livre["nb_notes"]))
+        except (ValueError, TypeError):
+            nb_votes = 0
+
+    raw_note = livre.get("note_moyenne")
+    note_val = None
+
+    if pd.notna(raw_note):
+        s_note = str(raw_note).strip()
+        # Ignore les valeurs de type date (ex. 2026-06-03 00:00:00)
+        if "-" not in s_note and "/" not in s_note and ":" not in s_note:
+            try:
+                val = float(s_note.replace(",", "."))
+                if 0.0 <= val <= 5.0:
+                    note_val = val
+            except ValueError:
+                note_val = None
+
+    if note_val is not None and nb_votes > 0:
+        return f"{note_val:.2f} / 5 ({nb_votes} votes)"
+    if note_val is not None:
+        return f"{note_val:.2f} / 5"
+    if nb_votes > 0:
+        return f"{nb_votes} votes"
+    return "Non noté"
+
+
+def render_book_details_content(livre: pd.Series) -> None:
+    col_img, col_info = st.columns([1, 2], gap="large")
+
+    with col_img:
+        st.image(get_cover_url(livre.get("cover_id"), size="L"), use_container_width=True)
+        dispo = "Oui" if livre.get("disponible_fr") == 1 else "Non renseignée"
+        st.caption(f"🇫🇷 Édition française disponible : **{dispo}**")
+        if pd.notna(livre.get("isbn13_fr")):
+            st.caption(f"ISBN FR : `{livre['isbn13_fr']}`")
+        elif pd.notna(livre.get("isbn13")):
+            st.caption(f"ISBN : `{livre['isbn13']}`")
+
+    with col_info:
+        st.markdown(f"### {livre['titre']}")
+        if pd.notna(livre.get("sous_titre")) and str(livre["sous_titre"]).strip():
+            st.markdown(f"*{livre['sous_titre']}*")
+
+        st.markdown(f"**Auteur :** {livre['auteur']}")
+        if pd.notna(livre.get("co_auteur")) and str(livre["co_auteur"]).strip():
+            st.markdown(f"**Co-auteur(s) :** {livre['co_auteur']}")
+
+        m1, m2, m3 = st.columns(3)
+        annee = (
+            int(livre["annee_premiere_publication"])
+            if pd.notna(livre.get("annee_premiere_publication"))
+            else "—"
+        )
+        pages = (
+            f"{int(livre['nb_pages_median'])} p."
+            if pd.notna(livre.get("nb_pages_median"))
+            else "—"
+        )
+        note = format_note_lecteurs(livre)
+        m1.metric("1ʳᵉ publication", annee)
+        m2.metric("Pagination médiane", pages)
+        m3.metric("Note lecteurs", note)
+
+        sujets_raw = str(livre.get("sujet", "")).strip()
+        if sujets_raw:
+            st.markdown("**Thèmes & mots-clés :**")
+            tags = [t.strip() for t in sujets_raw.split(",") if t.strip()][:12]
+            badges_html = "".join(f"<span class='tag-badge'>{t}</span>" for t in tags)
+            st.markdown(badges_html, unsafe_allow_html=True)
+
+        st.markdown("---")
+        st.markdown("**Résumé :**")
+        if pd.notna(livre.get("resume")) and str(livre["resume"]).strip():
+            st.write(livre["resume"])
+        else:
+            st.info("Aucun résumé disponible pour cette œuvre dans le catalogue.")
+
+        st.markdown("")
+        if st.button("🔎 Trouver des livres similaires", type="primary", use_container_width=True):
+            st.session_state["livre_selectionne"] = livre["titre"]
+            st.session_state["work_id_selectionne"] = livre["work_id"]
+            st.session_state["fiche_work_id"] = None
+            st.rerun()
+
+
+if hasattr(st, "dialog"):
+    @st.dialog("📖 Fiche détaillée de l'œuvre", width="large")
+    def ouvrir_modale_livre(livre: pd.Series) -> None:
+        render_book_details_content(livre)
+else:
+    ouvrir_modale_livre = None
+
+
+def titre_cliquable(titre: str, key: str) -> bool:
+    """Affiche un titre cliquable (style 'tertiary' si disponible, sinon bouton standard)."""
+    try:
+        return st.button(titre, key=key, type="tertiary", use_container_width=True)
+    except TypeError:
+        return st.button(titre, key=key, use_container_width=True)
+
+
+def afficher_rangee_livres(
+    titre_section: str,
+    sous_df: pd.DataFrame,
+    cle_section: str,
+    nb_livres: int = 4,
+) -> None:
+    df_valide = sous_df.dropna(subset=["cover_id"]).reset_index(drop=True)
+    total_livres = len(df_valide)
+
+    # En-tête de rangée + contrôles de défilement (◀ / ▶)
+    col_titre, col_prev, col_page, col_next = st.columns([7, 0.7, 1.6, 0.7])
+    with col_titre:
+        st.subheader(titre_section)
+
+    if total_livres == 0:
+        st.info("Aucun livre trouvé pour cette catégorie.")
+        st.divider()
+        return
+
+    total_pages = max(1, ceil(total_livres / nb_livres))
+    page_key = f"page_{cle_section}"
+    page_courante = st.session_state.get(page_key, 0)
+    page_courante = min(max(0, page_courante), total_pages - 1)
+    st.session_state[page_key] = page_courante
+
+    with col_prev:
+        if st.button("◀", key=f"prev_{cle_section}", disabled=(page_courante == 0)):
+            st.session_state[page_key] = page_courante - 1
+            st.rerun()
+
+    with col_page:
+        st.markdown(
+            f"<div class='page-indicator'>Page {page_courante + 1} / {total_pages}</div>",
+            unsafe_allow_html=True,
+        )
+
+    with col_next:
+        if st.button("▶", key=f"next_{cle_section}", disabled=(page_courante >= total_pages - 1)):
+            st.session_state[page_key] = page_courante + 1
+            st.rerun()
+
+    debut = page_courante * nb_livres
+    fin = debut + nb_livres
+    echantillon = df_valide.iloc[debut:fin]
+
+    cols = st.columns(nb_livres)
+    for idx, (col, (_, row)) in enumerate(zip(cols, echantillon.iterrows())):
+        with col:
+            st.image(get_cover_url(row["cover_id"], size="M"), use_container_width=True)
+            if titre_cliquable(row["titre"], key=f"title_{cle_section}_{page_courante}_{idx}_{row['work_id']}"):
+                st.session_state["fiche_work_id"] = row["work_id"]
+                st.rerun()
+            st.markdown(f"<div class='book-author'>{row['auteur']}</div>", unsafe_allow_html=True)
+            if st.button(
+                "📖 Voir la fiche",
+                key=f"btn_{cle_section}_{page_courante}_{idx}_{row['work_id']}",
+                use_container_width=True,
+            ):
+                st.session_state["fiche_work_id"] = row["work_id"]
+                st.rerun()
+
+    st.divider()
+
+
+if not CSV_PATH.exists():
+    st.error(f"Fichier introuvable : `{CSV_PATH}`")
+    st.stop()
+
+df = load_catalog(CSV_PATH)
+
+# 4. Barre latérale
+with st.sidebar:
+    st.markdown("### 🔍 Rechercher")
+    recherche = st.text_input(
+        "Titre ou auteur",
+        placeholder="Ex : Naruto, Vol de nuit...",
+        label_visibility="collapsed",
     )
+    st.markdown("---")
+    menu = st.radio(
+        "Navigation",
+        ["ACCUEIL", "Profil", "À propos"],
+        label_visibility="collapsed",
+    )
+    st.markdown("---")
+    st.caption(f"VFGT Analytics · {len(df):,} œuvres")
 
-
-def rechercher_et_recommander(titre_livre):
-    """Retourne l'index du livre trouvé et la liste des 5 index recommandés."""
-    saisie = titre_livre.strip().lower()
-    if not saisie:
-        return None, []
-
-    titres_lower = df_reco["titre"].fillna("").str.lower()
-
-    # 1. Recherche du titre le plus ressemblant (tolère les fautes de frappe)
-    proches = difflib.get_close_matches(saisie, titres_lower.tolist(), n=1, cutoff=0.75)
-
-    if proches:
-        resultat = df_reco[titres_lower == proches[0]]
-    else:
-        # 2. Recherche partielle si titre incomplet (ex: "Harry Potter")
-        resultat = df_reco[
-            df_reco["titre"].str.contains(saisie, case=False, na=False, regex=False)
-        ]
-
-    if resultat.empty:
-        return None, []
-
-    # Si plusieurs éditions correspondent, on privilégie le plus lu
-    col_tri = "nb_lecteurs" if "nb_lecteurs" in resultat.columns else "titre"
-    idx = resultat.sort_values(col_tri, ascending=False).index[0]
-
-    _, indices = modele_final.kneighbors(X_final[idx])
-    voisins = [v for v in indices[0] if v != idx][:5]
-    return idx, voisins
-
-
-def ouvrir_fiche_livre(idx):
-    """Ouvre la page détaillée du livre cliqué."""
-    st.session_state.selected_book_idx = idx
-    st.session_state.page = "FicheLivre"
-
-
-# ==========================================
-# 4. ÉTAT DE NAVIGATION (PAGE INITIALE = ACCUEIL)
-# ==========================================
-if "page" not in st.session_state:
-    st.session_state.page = "Accueil"
-if "query" not in st.session_state:
-    st.session_state.query = ""
-if "sidebar_search" not in st.session_state:
-    st.session_state.sidebar_search = ""
-if "selected_book_idx" not in st.session_state:
-    st.session_state.selected_book_idx = None
-
-
-def lancer_recherche_depuis_sidebar():
-    """Déclenché automatiquement lorsqu'on appuie sur Entrée dans la barre latérale."""
-    st.session_state.query = st.session_state.sidebar_search
-    st.session_state.page = "Recherche"
-    st.session_state.selected_book_idx = None
-
-
-# ==========================================
-# 5. BANNIÈRE FIXE EN HAUT DE L'ÉCRAN
-# ==========================================
+# 5. Bannière supérieure
 st.markdown(
-    """
+    f"""
     <div class="top-banner">
-        <span class="top-banner-title">📚 Médiathèque de la Creuse</span>
+        <h1>📚 Réseau des Médiathèques de la Creuse</h1>
+        <p>Explorez le catalogue de {len(df):,} œuvres et découvrez vos prochaines lectures grâce à notre moteur de recommandation.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-
-# ==========================================
-# 6. MENU LATÉRAL FIXE (BARRE DE RECHERCHE + 3 PAGES)
-# ==========================================
-with st.sidebar:
-    # Appuyer sur Entrée lance directement la recherche et bascule sur la page dédiée
-    st.text_input(
-        "Rechercher un livre",
-        key="sidebar_search",
-        placeholder="🔍 Rechercher un titre (Entrée)...",
-        label_visibility="collapsed",
-        on_change=lancer_recherche_depuis_sidebar,
-    )
-
-    st.markdown("---")
-
-    if st.button("ACCUEIL", use_container_width=True):
-        st.session_state.page = "Accueil"
-        st.session_state.selected_book_idx = None
-        st.rerun()
-
-    if st.button("Profil", use_container_width=True):
-        st.session_state.page = "Profil"
-        st.session_state.selected_book_idx = None
-        st.rerun()
-
-    if st.button("À propos", use_container_width=True):
-        st.session_state.page = "À propos"
-        st.session_state.selected_book_idx = None
-        st.rerun()
-
-
-# ==========================================
-# 7. AFFICHAGE DES PAGES
-# ==========================================
-
-# --- PAGE 1 : ACCUEIL (PAGE INITIALE, VIDE POUR L'ÉQUIPE) ---
-if st.session_state.page == "Accueil":
-    st.header("Accueil")
-    st.info(
-        "Espace réservé : carrousels horizontaux par catégories (Fiction, BD Manga, Littérature) et filtres SQL."
-    )
-
-
-# --- PAGE 2 : RECHERCHE & 5 RECOMMANDATIONS (TA PARTIE) ---
-elif st.session_state.page == "Recherche":
-    st.header("Recherche & Recommandations")
-
-    if not st.session_state.query.strip():
-        st.info(
-            "Entrez le titre d'un livre dans la barre de recherche à gauche puis appuyez sur Entrée."
-        )
-    else:
-        idx_choisi, indices_recos = rechercher_et_recommander(st.session_state.query)
-
-        if idx_choisi is None:
-            st.warning(
-                f"Aucun livre trouvé pour « {st.session_state.query} » dans le catalogue."
-            )
-        else:
-            livre = df_reco.loc[idx_choisi]
-
-            # --- BLOC DU HAUT : LIVRE CHOISI ---
-            st.subheader("Livre sélectionné")
-            with st.container(border=True):
-                col_img, col_infos = st.columns([1, 4])
-                with col_img:
-                    afficher_couverture(
-                        livre.get("cover_id"), livre["titre"], taille="M", largeur=150
-                    )
-                with col_infos:
-                    st.markdown(f"### {livre['titre']}")
-                    st.write(f"**Auteur :** {livre['auteur_clean']}")
-                    st.write(
-                        f"**Nombre de pages :** {int(livre['nb_pages_clean'])} pages"
-                    )
-
-                    sujets_txt = str(livre.get("sujet", "")).strip()
-                    if sujets_txt and sujets_txt.lower() != "nan":
-                        apercu_sujets = ", ".join(sujets_txt.split(", ")[:8])
-                        st.write(f"**Thèmes :** {apercu_sujets}")
-
-                    if st.button(
-                        "📖 Ouvrir la fiche complète du livre",
-                        key=f"btn_main_{idx_choisi}",
-                    ):
-                        ouvrir_fiche_livre(idx_choisi)
+# 6. Contenu principal
+if menu == "ACCUEIL":
+    fiche_id = st.session_state.get("fiche_work_id")
+    if fiche_id:
+        match = df[df["work_id"] == fiche_id]
+        if not match.empty:
+            livre_clique = match.iloc[0]
+            if ouvrir_modale_livre is not None:
+                st.session_state["fiche_work_id"] = None
+                ouvrir_modale_livre(livre_clique)
+            else:
+                with st.container(border=True):
+                    col_head, col_close = st.columns([5, 1])
+                    col_head.subheader("📖 Fiche détaillée de l'œuvre")
+                    if col_close.button("✖ Fermer"):
+                        st.session_state["fiche_work_id"] = None
                         st.rerun()
+                    render_book_details_content(livre_clique)
 
-            st.markdown("---")
+    if "livre_selectionne" in st.session_state:
+        st.success(
+            f"Livre sélectionné pour la recommandation KNN : **{st.session_state['livre_selectionne']}** "
+            f"(`{st.session_state.get('work_id_selectionne', '')}`)"
+        )
 
-            # --- BLOC DU BAS : 5 LIVRES RECOMMANDÉS ---
-            st.subheader("5 livres recommandés pour vous")
-            cols = st.columns(5)
+    if recherche.strip():
+        mask = (
+            df["titre"].str.contains(recherche.strip(), case=False, na=False)
+            | df["auteur"].str.contains(recherche.strip(), case=False, na=False)
+        )
+        afficher_rangee_livres(
+            f"Résultats pour « {recherche.strip()} »",
+            df[mask],
+            cle_section="recherche",
+        )
 
-            for col, idx_reco in zip(cols, indices_recos):
-                reco = df_reco.loc[idx_reco]
-                with col:
-                    with st.container(border=True):
-                        afficher_couverture(
-                            reco.get("cover_id"), reco["titre"], taille="M"
-                        )
-                        st.markdown(f"**{reco['titre']}**")
-                        st.caption(f"✍️ {reco['auteur_clean']}")
-                        st.caption(f"📄 {int(reco['nb_pages_clean'])} pages")
-                        if st.button(
-                            "Voir le livre",
-                            key=f"btn_reco_{idx_reco}",
-                            use_container_width=True,
-                        ):
-                            ouvrir_fiche_livre(idx_reco)
-                            st.rerun()
+    df_sf = df[df["sujet"].str.contains("science fiction|post apocalyptic|dystopia", case=False, na=False)]
+    afficher_rangee_livres("🚀 Science-Fiction", df_sf, cle_section="sf")
 
+    df_romans = df[df["sujet"].str.contains("fiction|romans|romance|thriller|novels", case=False, na=False)]
+    afficher_rangee_livres("📖 Romans", df_romans, cle_section="romans")
 
-# --- PAGE DÉTAIL D'UN LIVRE (AU CLIC SUR LE LIVRE CHOISI OU RECOMMANDÉ) ---
-elif st.session_state.page == "FicheLivre":
-    idx = st.session_state.selected_book_idx
-    if idx is None or idx not in df_reco.index:
-        st.session_state.page = "Recherche"
-        st.rerun()
+    df_bd_manga = df[df["sujet"].str.contains("comic books|manga|graphic novels|cartoons", case=False, na=False)]
+    afficher_rangee_livres("💥 BD / Manga", df_bd_manga, cle_section="bd_manga")
 
-    livre = df_reco.loc[idx]
+    df_fr = df[df["sujet"].str.contains("french", case=False, na=False)]
+    afficher_rangee_livres("🇫🇷 Littérature française", df_fr, cle_section="litt_fr")
 
-    col_retour, col_reco_from = st.columns([1, 2])
-    with col_retour:
-        if st.button("⬅ Retour aux résultats", use_container_width=True):
-            st.session_state.page = "Recherche"
-            st.session_state.selected_book_idx = None
-            st.rerun()
-    with col_reco_from:
-        if st.button(
-            "🔍 Lancer une recommandation à partir de ce livre",
-            use_container_width=True,
-        ):
-            st.session_state.query = livre["titre"]
-            st.session_state.sidebar_search = livre["titre"]
-            st.session_state.page = "Recherche"
-            st.session_state.selected_book_idx = None
-            st.rerun()
+elif menu == "Profil":
+    st.header("👤 Mon Profil Lecteur")
+    st.info("Section à compléter avec l'historique et les préférences du lecteur.")
 
-    st.markdown("---")
-
-    col_resume = trouver_colonne(
-        df_reco, ["resume", "description", "synopsis", "summary"]
+elif menu == "À propos":
+    st.header("ℹ️ À propos du projet")
+    st.write(
+        f"Outil de découverte et de recommandation développé par **VFGT Analytics** "
+        f"pour le réseau des médiathèques de la Creuse sur un catalogue de **{len(df):,} œuvres**."
     )
-    col_date = trouver_colonne(
-        df_reco,
-        [
-            "date_publication",
-            "annee_publication",
-            "first_publish_year",
-            "publish_date",
-            "date",
-            "annee",
-        ],
-    )
-    col_note = trouver_colonne(
-        df_reco,
-        ["note", "note_moyenne", "rating", "ratings_average", "average_rating"],
-    )
-
-    col_gauche, col_droite = st.columns([1, 3])
-
-    with col_gauche:
-        afficher_couverture(livre.get("cover_id"), livre["titre"], taille="L")
-
-    with col_droite:
-        st.title(livre["titre"])
-        st.markdown(f"#### ✍️ Auteur : {livre['auteur_clean']}")
-
-        m1, m2, m3, m4 = st.columns(4)
-        with m1:
-            val_date = (
-                livre[col_date]
-                if col_date and pd.notna(livre[col_date])
-                else "Non renseignée"
-            )
-            st.metric("Date de parution", str(val_date))
-        with m2:
-            if col_note and pd.notna(livre[col_note]):
-                st.metric("Note", f"{livre[col_note]} / 5")
-            else:
-                st.metric("Note", "Non noté")
-        with m3:
-            st.metric("Pages", f"{int(livre['nb_pages_clean'])}")
-        with m4:
-            if "nb_lecteurs" in df_reco.columns and pd.notna(livre["nb_lecteurs"]):
-                st.metric("Lecteurs", f"{int(livre['nb_lecteurs'])}")
-            else:
-                st.metric("Référence", str(livre.get("work_id", "-")))
-
-        st.markdown("---")
-
-        st.subheader("Résumé")
-        if col_resume and pd.notna(livre[col_resume]) and str(livre[col_resume]).strip():
-            st.write(str(livre[col_resume]))
-        else:
-            st.info("Aucun résumé disponible pour ce livre dans le catalogue.")
-
-        st.subheader("Thèmes & catégories")
-        sujets_txt = str(livre.get("sujet", "")).strip()
-        if sujets_txt and sujets_txt.lower() != "nan":
-            st.write(sujets_txt)
-        else:
-            st.caption("Aucun thème renseigné.")
-
-
-# --- PAGE 3 : PROFIL (VIDE POUR L'ÉQUIPE) ---
-elif st.session_state.page == "Profil":
-    st.header("Profil lecteur")
-    st.info(
-        "Espace réservé : connexion (login / signin), déconnexion et informations du profil."
-    )
-
-
-# --- PAGE 4 : À PROPOS (VIDE POUR L'ÉQUIPE) ---
-elif st.session_state.page == "À propos":
-    st.header("À propos de la Médiathèque de la Creuse")
-    st.info("Espace réservé : présentation statique de la Médiathèque de la Creuse.")
