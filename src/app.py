@@ -1,3 +1,4 @@
+import base64
 from math import ceil
 from pathlib import Path
 import pandas as pd
@@ -27,6 +28,20 @@ st.markdown(
         border-radius: 10px;
         margin-bottom: 1.5rem;
         border-left: 6px solid #0077C8;
+    }
+    .banner-header {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+    }
+    .banner-logo {
+        height: 52px;
+        width: 52px;
+        object-fit: contain;
+        background-color: white;
+        padding: 4px;
+        border-radius: 8px;
+        flex-shrink: 0;
     }
     .top-banner h1 {
         margin: 0;
@@ -76,12 +91,33 @@ st.markdown(
     div[data-testid="stButton"] button[kind="tertiary"]:hover {
         color: #0077C8;
     }
+  
+    section[data-testid="stSidebar"] div[data-testid="stButton"] button[kind="tertiary"] p {
+        font-size: 1.25rem !important;
+        font-weight: 700 !important;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stButton"] button[kind="tertiary"] {
+        min-height: auto !important;
+        padding: 0.15rem 0 !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+        width: 100% !important;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stButton"] button[kind="tertiary"] > div,
+    section[data-testid="stSidebar"] div[data-testid="stButton"] button[kind="tertiary"] p {
+        font-size: 1.25rem !important;
+        font-weight: 700 !important;
+        text-align: left !important;
+        justify-content: flex-start !important;
+        width: 100% !important;
+        margin: 0 !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# 3. Chargement des données
+# 3. Chargement des données et du logo
 BASE_DIR = Path(__file__).resolve().parent
 REPO_DIR = BASE_DIR.parent if BASE_DIR.name == "src" else BASE_DIR
 CANDIDATE_PATHS = [
@@ -89,6 +125,16 @@ CANDIDATE_PATHS = [
     REPO_DIR / "Data" / "cleaned" / "df_merged_nettoye.csv",
 ]
 CSV_PATH = next((p for p in CANDIDATE_PATHS if p.exists()), CANDIDATE_PATHS[0])
+LOGO_PATH = REPO_DIR / "assets" / "logo_creuse.jpg"
+
+
+def get_base64_image(image_path: Path) -> str:
+    if not image_path.exists():
+        return ""
+    ext = image_path.suffix.lstrip(".").lower()
+    mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+    encoded = base64.b64encode(image_path.read_bytes()).decode("utf-8")
+    return f"data:image/{mime};base64,{encoded}"
 
 
 @st.cache_data
@@ -295,20 +341,36 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     st.markdown("---")
-    menu = st.radio(
-        "Navigation",
-        ["ACCUEIL", "Profil", "À propos"],
-        label_visibility="collapsed",
-    )
-    st.markdown("---")
-    st.caption(f"VFGT Analytics · {len(df):,} œuvres")
+
+    if "menu_actif" not in st.session_state:
+        st.session_state["menu_actif"] = "ACCUEIL"
+
+    for onglet in ["ACCUEIL", "Profil", "À propos"]:
+        if st.button(onglet, key=f"nav_{onglet}", type="tertiary", use_container_width=True):
+            st.session_state["menu_actif"] = onglet
+            st.rerun()
+
+    menu = st.session_state["menu_actif"]
+    
 
 # 5. Bannière supérieure
+logo_src = get_base64_image(LOGO_PATH)
+logo_html = (
+    f'<img src="{logo_src}" alt="Logo Médiathèques de la Creuse" class="banner-logo">'
+    if logo_src
+    else "📚"
+)
+
 st.markdown(
     f"""
     <div class="top-banner">
-        <h1>📚 Réseau des Médiathèques de la Creuse</h1>
-        <p>Explorez le catalogue de {len(df):,} œuvres et découvrez vos prochaines lectures grâce à notre moteur de recommandation.</p>
+        <div class="banner-header">
+            {logo_html}
+            <div>
+                <h1>Réseau des Médiathèques de la Creuse</h1>
+                <p>Explorez le catalogue de {len(df):,} œuvres et découvrez vos prochaines lectures grâce à notre moteur de recommandation.</p>
+            </div>
+        </div>
     </div>
     """,
     unsafe_allow_html=True,
