@@ -8,6 +8,5 @@ __pycache__/
 *.pyc
 #fichiers csv
 fichierscsv/
-assets/
 env/
 .venv/
