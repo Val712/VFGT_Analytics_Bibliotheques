@@ -8,5 +8,6 @@ __pycache__/
 *.pyc
 #fichiers csv
 fichierscsv/
-env/
-.venv/
+
+# Identifiants Streamlit (ne jamais commiter)
+**/.streamlit/secrets.toml

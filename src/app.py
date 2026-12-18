@@ -9,6 +9,12 @@ try:
 except ImportError:
     from src.recommandation import afficher_recommandations
 
+try:
+    from profil import afficher_profil
+except ImportError:
+    from src.profil import afficher_profil
+
+
 # 1. Configuration de la page
 st.set_page_config(
     page_title="Médiathèques de la Creuse — Recommandation",
@@ -419,8 +425,7 @@ if menu == "ACCUEIL":
     afficher_rangee_livres("🇫🇷 Littérature française", df_fr, cle_section="litt_fr")
 
 elif menu == "Profil":
-    st.header("👤 Mon Profil Lecteur")
-    st.info("Section à compléter avec l'historique et les préférences du lecteur.")
+    afficher_profil(df)
 
 elif menu == "À propos":
     st.header("ℹ️ À propos du projet")
